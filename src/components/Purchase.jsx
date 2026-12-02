@@ -7,7 +7,34 @@ import { OrderContext } from '../OrderContext';
 import Navbar from './common/Navbar';
 import Footer from './common/Footer';
 
-const INVENTORY_API_URL = `${import.meta.env.VITE_AWS_API_URL}/inventory-management/inventory`;
+const BASE_API_URL = import.meta.env.VITE_API_URL || import.meta.env.VITE_AWS_API_URL || '';
+const INVENTORY_API_URL = `${BASE_API_URL.replace(/\/+$/, '')}/inventory-management/inventory`;
+const API_KEY = import.meta.env.VITE_API_KEY;
+
+function parseInventoryPayload(data) {
+  let current = data;
+
+  // Unwrap stringified JSON if double-encoded or wrapped in .body
+  for (let i = 0; i < 2; i += 1) {
+    if (typeof current === 'string') {
+      current = JSON.parse(current);
+    } else if (current && typeof current.body === 'string') {
+      current = JSON.parse(current.body);
+    } else if (current && current.body !== undefined) {
+      current = current.body;
+    } else {
+      break;
+    }
+  }
+
+  if (Array.isArray(current)) return current;
+  if (current && typeof current === 'object') {
+    for (const key of ['items', 'inventory', 'products', 'games', 'data', 'results']) {
+      if (Array.isArray(current[key])) return current[key];
+    }
+  }
+  return [];
+}
 
 export default function Purchase() {
   const navigate = useNavigate();
@@ -22,9 +49,9 @@ export default function Purchase() {
   useEffect(() => {
     const fetchInventory = async () => {
       try {
-        const response = await axios.get(INVENTORY_API_URL);
-        // Parse the stringified body array from the Lambda proxy response
-        const itemsArray = JSON.parse(response.data.body);
+        const headers = API_KEY ? { 'x-api-key': API_KEY } : {};
+        const response = await axios.get(INVENTORY_API_URL, { headers });
+        const itemsArray = parseInventoryPayload(response.data);
         setCatalog(itemsArray);
         setIsLoading(false);
       } catch (error) {
