@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useContext } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 import { FiArrowUpRight, FiAlertCircle } from 'react-icons/fi';
@@ -6,12 +6,40 @@ import Navbar from './common/Navbar';
 import Footer from './common/Footer';
 import CheckoutSteps from './checkout/CheckoutSteps';
 import CheckoutOrderSummary from './checkout/CheckoutOrderSummary';
+import { OrderContext } from '../OrderContext';
 
-const ORDER_API_URL = `${import.meta.env.VITE_AWS_API_URL}/order-processing/order`;
+const BASE_API_URL = import.meta.env.VITE_API_URL || import.meta.env.VITE_AWS_API_URL || '';
+const ORDER_API_URL = `${BASE_API_URL.replace(/\/+$/, '')}/order-processing/order`;
+const API_KEY = import.meta.env.VITE_API_KEY;
+
+function parseOrderResponse(data) {
+  let current = data;
+  for (let i = 0; i < 2; i += 1) {
+    if (typeof current === 'string') {
+      try {
+        current = JSON.parse(current);
+      } catch {
+        break;
+      }
+    } else if (current && typeof current.body === 'string') {
+      try {
+        current = JSON.parse(current.body);
+      } catch {
+        break;
+      }
+    } else if (current && current.body !== undefined) {
+      current = current.body;
+    } else {
+      break;
+    }
+  }
+  return current || {};
+}
 
 export default function ViewOrder() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { setCart, setPaymentInfo, setShippingInfo } = useContext(OrderContext) || {};
   const [isProcessing, setIsProcessing] = useState(false);
   const [apiError, setApiError] = useState(null);
 
@@ -42,18 +70,30 @@ export default function ViewOrder() {
     };
 
     try {
-      const response = await axios.post(ORDER_API_URL, payload);
+      const headers = API_KEY ? { 'x-api-key': API_KEY } : {};
+      const response = await axios.post(ORDER_API_URL, payload, { headers });
+      const parsedData = parseOrderResponse(response.data);
+
+      // Reset cart and checkout info in context so the navbar badge returns to 0
+      if (setCart) setCart([]);
+      if (setPaymentInfo) setPaymentInfo(null);
+      if (setShippingInfo) setShippingInfo(null);
       
       navigate('/purchase/confirmation', { 
         state: { 
           order: existingOrder,
-          confirmationNumber: response.data.confirmationNumber 
+          confirmationNumber:
+            parsedData.confirmationNumber ||
+            parsedData.orderId ||
+            parsedData.order_id ||
+            parsedData.id
         } 
       });
       
     } catch (error) {
       console.error("Order processing failed:", error);
-      const errorMsg = error.response?.data?.error || "Failed to process order. Please try again.";
+      const parsedErr = parseOrderResponse(error.response?.data);
+      const errorMsg = parsedErr.error || parsedErr.message || "Failed to process order. Please try again.";
       setApiError(errorMsg);
       setIsProcessing(false);
     }
