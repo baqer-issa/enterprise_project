@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useContext } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 import { FiArrowUpRight, FiAlertCircle } from 'react-icons/fi';
@@ -6,16 +6,21 @@ import Navbar from './common/Navbar';
 import Footer from './common/Footer';
 import CheckoutSteps from './checkout/CheckoutSteps';
 import CheckoutOrderSummary from './checkout/CheckoutOrderSummary';
+import { OrderContext } from '../OrderContext';
 
-const ORDER_API_URL = `${import.meta.env.VITE_AWS_API_URL}/order-processing/order`;
+const BASE_API_URL = import.meta.env.VITE_API_URL || import.meta.env.VITE_AWS_API_URL || '';
+const ORDER_API_URL = `${BASE_API_URL.replace(/\/+$/, '')}/order-processing/order`;
+const API_KEY = import.meta.env.VITE_API_KEY;
 
 export default function ViewOrder() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { cart } = useContext(OrderContext) || { cart: [] };
   const [isProcessing, setIsProcessing] = useState(false);
   const [apiError, setApiError] = useState(null);
 
   const existingOrder = location.state?.order || { items: [] };
+  const orderItems = existingOrder.items?.length ? existingOrder.items : cart;
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
@@ -23,7 +28,7 @@ export default function ViewOrder() {
     setApiError(null);
     
     const payload = {
-      items: existingOrder.items,
+      items: orderItems,
       paymentDetails: {
         card_holder_name: existingOrder.card_holder_name,
         credit_card_number: existingOrder.credit_card_number,
@@ -42,18 +47,26 @@ export default function ViewOrder() {
     };
 
     try {
-      const response = await axios.post(ORDER_API_URL, payload);
-      
+      const headers = API_KEY ? { 'x-api-key': API_KEY } : {};
+      const response = await axios.post(ORDER_API_URL, payload, { headers });
+      const responseBody =
+        typeof response.data?.body === 'string'
+          ? JSON.parse(response.data.body)
+          : response.data?.body || response.data;
+
       navigate('/purchase/confirmation', { 
         state: { 
-          order: existingOrder,
-          confirmationNumber: response.data.confirmationNumber 
+          order: { ...existingOrder, items: orderItems },
+          confirmationNumber: responseBody?.confirmationNumber || response.data?.confirmationNumber
         } 
       });
       
     } catch (error) {
       console.error("Order processing failed:", error);
-      const errorMsg = error.response?.data?.error || "Failed to process order. Please try again.";
+      const errorMsg =
+        error.response?.data?.error ||
+        error.response?.data?.message ||
+        "Failed to process order. Please try again.";
       setApiError(errorMsg);
       setIsProcessing(false);
     }
